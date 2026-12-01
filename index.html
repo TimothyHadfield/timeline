@@ -38,7 +38,9 @@
 
         body.timeline-active .container {
             max-width: 100%;
+            min-height: 0;
             height: 100vh;
+            height: 100dvh;
             padding: 10px;
             display: flex;
             flex-direction: column;
@@ -292,6 +294,10 @@
             margin-bottom: 8px;
         }
 
+        .event-name, .save-info h4, .event-description {
+            overflow-wrap: anywhere;
+        }
+
         .event-name {
             font-size: 1.1em;
             font-weight: 600;
@@ -310,6 +316,9 @@
             font-size: 1em;
             opacity: 0.5;
             transition: opacity 0.3s;
+            width: 40px;
+            height: 40px;
+            margin: -8px 0;
         }
 
         .event-actions button:hover {
@@ -453,7 +462,15 @@
             max-width: calc(100% - 185px); /* stay clear of the zoom buttons on narrow screens */
         }
 
+        .touch-help { display: none; }
+        @media (hover: none) and (pointer: coarse) {
+            .mouse-help { display: none; }
+            .touch-help { display: block; }
+        }
+
         .timeline-canvas {
+            display: block;
+            touch-action: none;
             width: 100%;
             height: 100%;
             cursor: grab;
@@ -515,12 +532,16 @@
             border-radius: 10px;
             color: white;
             font-weight: 600;
+            max-width: calc(100vw - 40px);
+            overflow-wrap: anywhere;
+            visibility: hidden;
             transform: translateX(150%);
-            transition: transform 0.3s;
+            transition: transform 0.3s, visibility 0.3s;
             z-index: 3000;
         }
 
         .notification.show {
+            visibility: visible;
             transform: translateX(0);
         }
 
@@ -562,6 +583,25 @@
                 padding: 10px 15px;
                 font-size: 0.85em;
             }
+
+            /* Phone: less empty space, so the form fits one screen */
+            .container { padding: 12px; }
+            header { padding: 6px 0 10px; }
+            header p { display: none; }
+            .current-list-banner, .data-controls, .tabs { margin-bottom: 12px; }
+            .form-section, .events-list-section, .saves-section { padding: 16px; }
+            .form-section h2, .events-list-section h2, .saves-section h2 { margin-bottom: 12px; }
+            .form-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+            .form-group { margin-bottom: 10px; }
+            .form-group input, .form-group textarea { min-height: 44px; }
+            .form-group textarea { min-height: 64px; }
+            .event-actions { gap: 0; margin-right: -8px; }
+            .event-actions button { opacity: 0.8; }
+            .event-meta { flex-wrap: wrap; gap: 4px 14px; margin-bottom: 4px; }
+            .save-item { padding: 12px; gap: 10px; }
+            .save-actions { flex: none; align-items: center; gap: 8px; }
+            .save-actions > span { font-size: 0.85em; }
+            .save-actions .btn { min-height: 40px; }
         }
     </style>
 </head>
@@ -650,13 +690,14 @@
         <div id="timeline-tab" class="tab-content">
             <div class="timeline-container" id="timeline-container">
                 <div class="timeline-info" id="timeline-info">
-                    <div>Scroll to zoom • Right-click drag to pan • Edge scroll enabled</div>
+                    <div class="mouse-help">Scroll to zoom • Right-click drag to pan • Edge scroll enabled</div>
+                    <div class="touch-help">Drag to move • Pinch to zoom</div>
                     <div id="zoom-level">Zoom: 100%</div>
                 </div>
                 <div class="timeline-controls">
-                    <button onclick="zoomIn()" title="Zoom In">+</button>
-                    <button onclick="zoomOut()" title="Zoom Out">−</button>
-                    <button onclick="resetView()" title="Reset View">⟲</button>
+                    <button onclick="zoomIn()" title="Zoom In" aria-label="Zoom In">+</button>
+                    <button onclick="zoomOut()" title="Zoom Out" aria-label="Zoom Out">−</button>
+                    <button onclick="resetView()" title="Reset View" aria-label="Reset View">⟲</button>
                 </div>
                 <canvas id="timeline-canvas" class="timeline-canvas"></canvas>
             </div>
@@ -719,7 +760,7 @@
         };
 
         let canvas, ctx;
-        let animationFrame;
+        const view = { w: 0, h: 0, dpr: 1 }; // canvas size in CSS pixels
         let edgeScrollInterval = null;
         let edgeScrollVec = { x: 0, y: 0 };
 
@@ -741,8 +782,11 @@
 
         function resizeCanvas() {
             const container = document.getElementById('timeline-container');
-            canvas.width = container.clientWidth;
-            canvas.height = container.clientHeight;
+            view.w = container.clientWidth;
+            view.h = container.clientHeight;
+            view.dpr = window.devicePixelRatio || 1;
+            canvas.width = Math.round(view.w * view.dpr);
+            canvas.height = Math.round(view.h * view.dpr);
             renderTimeline();
         }
 
@@ -752,13 +796,26 @@
 
             // Right-click drag
             canvas.addEventListener('mousedown', handleMouseDown);
-            canvas.addEventListener('mousemove', handleMouseMove);
-            canvas.addEventListener('mouseup', handleMouseUp);
+            window.addEventListener('mousemove', handleMouseMove);
+            window.addEventListener('mouseup', handleMouseUp);
             canvas.addEventListener('mouseleave', handleMouseLeave);
             canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
+            canvas.addEventListener('pointerdown', handleTouchDown);
+            canvas.addEventListener('pointermove', handleTouchMove);
+            canvas.addEventListener('pointerup', handleTouchUp);
+            canvas.addEventListener('pointercancel', handleTouchUp);
+
+            document.getElementById('edit-modal').addEventListener('mousedown', (e) => {
+                if (e.target === e.currentTarget) closeEditModal();
+            });
+            document.getElementById('edit-modal').addEventListener('keydown', (e) => {
+                if (e.key === 'Escape') closeEditModal();
+                else if (e.key === 'Enter' && e.target.id === 'edit-name') saveListEdit();
+            });
+
             // Edge scroll detection
-            document.addEventListener('mousemove', handleEdgeScroll);
+            document.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') handleEdgeScroll(e); });
         }
 
         // ===== TIMELINE RENDERING =====
@@ -766,7 +823,8 @@
         function renderTimeline() {
             if (!canvas || !ctx) return;
 
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
+            ctx.clearRect(0, 0, view.w, view.h);
 
             const events = currentList.events || [];
             if (events.length === 0) {
@@ -796,37 +854,41 @@
 
         function drawEmptyTimeline() {
             ctx.fillStyle = '#666';
-            ctx.font = '18px Segoe UI';
+            ctx.font = "18px 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif";
             ctx.textAlign = 'center';
-            ctx.fillText('No events to display', canvas.width / 2, canvas.height / 2);
-            ctx.font = '14px Segoe UI';
-            ctx.fillText('Add events in the Events tab', canvas.width / 2, canvas.height / 2 + 30);
+            ctx.fillText('No events to display', view.w / 2, view.h / 2);
+            ctx.font = "14px 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif";
+            ctx.fillText('Add events in the Events tab', view.w / 2, view.h / 2 + 30);
+        }
+
+        function edgePadding() {
+            return Math.min(100, view.w * 0.15);
         }
 
         function drawTimelineLine() {
-            const y = canvas.height / 2 + timelineState.offsetY;
+            const y = view.h / 2 + timelineState.offsetY;
 
             ctx.beginPath();
             ctx.strokeStyle = 'rgba(102, 126, 234, 0.5)';
             ctx.lineWidth = 3;
-            ctx.moveTo(50, y);
-            ctx.lineTo(canvas.width - 50, y);
+            ctx.moveTo(edgePadding() / 2, y);
+            ctx.lineTo(view.w - edgePadding() / 2, y);
             ctx.stroke();
 
             // Draw arrow at end
             ctx.beginPath();
             ctx.fillStyle = 'rgba(102, 126, 234, 0.5)';
-            ctx.moveTo(canvas.width - 50, y);
-            ctx.lineTo(canvas.width - 60, y - 8);
-            ctx.lineTo(canvas.width - 60, y + 8);
+            ctx.moveTo(view.w - edgePadding() / 2, y);
+            ctx.lineTo(view.w - edgePadding() / 2 - 10, y - 8);
+            ctx.lineTo(view.w - edgePadding() / 2 - 10, y + 8);
             ctx.closePath();
             ctx.fill();
         }
 
         function drawTimeMarkers(minDate, maxDate, timeRange) {
-            const y = canvas.height / 2 + timelineState.offsetY;
-            const padding = 100;
-            const availableWidth = (canvas.width - padding * 2) * timelineState.zoom;
+            const y = view.h / 2 + timelineState.offsetY;
+            const padding = edgePadding();
+            const availableWidth = (view.w - padding * 2) * timelineState.zoom;
 
             const dayMs = 86400000;
             const pixelsPerDay = availableWidth / (timeRange / dayMs);
@@ -860,26 +922,31 @@
             }
         }
 
+        // First and last date that can be on screen, with a little to spare
+        function visibleDates(minDate, maxDate, getX) {
+            const x0 = getX(minDate), perMs = (getX(new Date(+minDate + 86400000)) - x0) / 86400000;
+            const at = x => new Date(Math.max(-6e13, Math.min(2.5e14, +minDate + (x - x0) / perMs)));
+            return { from: new Date(Math.max(+minDate, +at(-200))), to: at(view.w + 200) };
+        }
+
         function drawYearMarkers(minDate, maxDate, getX, y, pixelsPerDay) {
             const pixelsPerYear = pixelsPerDay * 365;
 
             // Calculate year step to keep markers ~100px apart
             let yearStep = 1;
-            if (pixelsPerYear < 50) yearStep = 2;
-            if (pixelsPerYear < 25) yearStep = 5;
-            if (pixelsPerYear < 10) yearStep = 10;
-            if (pixelsPerYear < 5) yearStep = 20;
-            if (pixelsPerYear < 2.5) yearStep = 50;
-            if (pixelsPerYear < 1) yearStep = 100;
+            for (let base = 1; yearStep * pixelsPerYear < 50; base *= 10) {
+                yearStep = [1, 2, 5].map(m => m * base).find(st => st * pixelsPerYear >= 50) || base * 10;
+            }
 
-            const startYear = Math.floor(minDate.getFullYear() / yearStep) * yearStep;
-            const endYear = maxDate.getFullYear() + yearStep;
+            const shown = visibleDates(minDate, maxDate, getX);
+            const startYear = Math.floor(shown.from.getFullYear() / yearStep) * yearStep;
+            const endYear = Math.min(shown.to.getFullYear(), maxDate.getFullYear()) + yearStep;
 
             for (let year = startYear; year <= endYear; year += yearStep) {
                 const yearDate = localDate(year, 0, 1);
                 const x = getX(yearDate);
 
-                if (x >= -50 && x <= canvas.width + 50) {
+                if (x >= -50 && x <= view.w + 50) {
                     // Year line
                     ctx.beginPath();
                     ctx.strokeStyle = 'rgba(102, 126, 234, 0.6)';
@@ -890,7 +957,7 @@
 
                     // Year label
                     ctx.fillStyle = '#667eea';
-                    ctx.font = 'bold 13px Segoe UI';
+                    ctx.font = "bold 13px 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif";
                     ctx.fillText(year.toString(), x, y + 35);
                 }
             }
@@ -903,18 +970,19 @@
             // Calculate month step to keep markers ~100px apart
             let monthStep = 1;
             if (pixelsPerMonth < 50) monthStep = 2;
-            if (pixelsPerMonth < 25) monthStep = 3;
-            if (pixelsPerMonth < 15) monthStep = 6;
+            if (pixelsPerMonth < 45) monthStep = 3;
+            if (pixelsPerMonth < 30) monthStep = 6;
 
-            const startYear = minDate.getFullYear();
-            const endYear = maxDate.getFullYear() + 1;
+            const shown = visibleDates(minDate, maxDate, getX);
+            const startYear = shown.from.getFullYear();
+            const endYear = Math.min(shown.to.getFullYear(), maxDate.getFullYear() + 1);
 
             for (let year = startYear; year <= endYear; year++) {
                 for (let month = 0; month < 12; month += monthStep) {
                     const monthDate = localDate(year, month, 1);
                     const x = getX(monthDate);
 
-                    if (x >= -50 && x <= canvas.width + 50) {
+                    if (x >= -50 && x <= view.w + 50) {
                         const isJanuary = month === 0;
 
                         // Draw line
@@ -928,11 +996,11 @@
                         // Draw label
                         if (isJanuary) {
                             ctx.fillStyle = '#667eea';
-                            ctx.font = 'bold 12px Segoe UI';
+                            ctx.font = "bold 12px 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif";
                             ctx.fillText(year.toString(), x, y + 35);
                         } else {
                             ctx.fillStyle = '#888';
-                            ctx.font = '11px Segoe UI';
+                            ctx.font = "11px 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif";
                             ctx.fillText(monthNames[month], x, y + 28);
                         }
                     }
@@ -949,7 +1017,8 @@
             if (pixelsPerDay < 50) dayStep = 5;
             if (pixelsPerDay < 25) dayStep = 7;
 
-            let currentDate = new Date(minDate);
+            const shown = visibleDates(minDate, maxDate, getX);
+            let currentDate = new Date(shown.from);
             currentDate.setHours(0, 0, 0, 0);
 
             // Align to day step
@@ -957,10 +1026,11 @@
             const alignedDay = Math.floor((dayOfMonth - 1) / dayStep) * dayStep + 1;
             currentDate.setDate(alignedDay);
 
-            while (currentDate <= new Date(maxDate.getTime() + dayMs * 30)) {
+            const lastDate = Math.min(+shown.to, maxDate.getTime() + dayMs * 30);
+            while (+currentDate <= lastDate) {
                 const x = getX(currentDate);
 
-                if (x >= -50 && x <= canvas.width + 50) {
+                if (x >= -50 && x <= view.w + 50) {
                     const day = currentDate.getDate();
                     const month = currentDate.getMonth();
                     const isFirstOfMonth = day === 1;
@@ -977,11 +1047,11 @@
                     if (isFirstOfMonth) {
                         const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
                         ctx.fillStyle = '#667eea';
-                        ctx.font = 'bold 11px Segoe UI';
+                        ctx.font = "bold 11px 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif";
                         ctx.fillText(monthNames[month] + ' ' + currentDate.getFullYear(), x, y + 32);
                     } else {
                         ctx.fillStyle = '#888';
-                        ctx.font = '10px Segoe UI';
+                        ctx.font = "10px 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif";
                         ctx.fillText(day.toString(), x, y + 24);
                     }
                 }
@@ -1003,10 +1073,11 @@
             let filtered = sortedEvents.filter(e => e.significance >= minSignificanceForZoom);
 
             // Additional collision detection - hide lower significance events if too crowded
-            const padding = 100;
-            const availableWidth = (canvas.width - padding * 2) * timelineState.zoom;
+            const padding = edgePadding();
+            const availableWidth = (view.w - padding * 2) * timelineState.zoom;
 
-            if (filtered.length === 0) return sortedEvents.slice(0, 1); // Always show at least one
+            // Always show at least one: the biggest
+            if (filtered.length === 0) filtered = [sortedEvents.reduce((a, b) => b.significance > a.significance ? b : a)];
 
             const minDate = parseLocalDate(sortedEvents[0].date);
             const maxDate = parseLocalDate(sortedEvents[sortedEvents.length - 1].date);
@@ -1045,9 +1116,9 @@
         }
 
         function drawEvents(events, minDate, timeRange) {
-            const padding = 100;
-            const availableWidth = (canvas.width - padding * 2) * timelineState.zoom;
-            const centerY = canvas.height / 2 + timelineState.offsetY;
+            const padding = edgePadding();
+            const availableWidth = (view.w - padding * 2) * timelineState.zoom;
+            const centerY = view.h / 2 + timelineState.offsetY;
 
             const sortedEvents = [...currentList.events].sort((a, b) => parseLocalDate(a.date) - parseLocalDate(b.date));
             const fullMinDate = sortedEvents.length > 0 ? parseLocalDate(sortedEvents[0].date) : minDate;
@@ -1059,7 +1130,7 @@
                 const x = padding + progress * availableWidth + timelineState.offsetX;
 
                 // Skip if outside visible area
-                if (x < -50 || x > canvas.width + 50) return;
+                if (x < -50 || x > view.w + 50) return;
 
                 // Size based on significance (10-40px)
                 const size = 10 + (event.significance / 20) * 30;
@@ -1095,7 +1166,7 @@
 
                 // Draw label
                 ctx.fillStyle = '#fff';
-                ctx.font = `${Math.max(11, Math.min(14, size/3))}px Segoe UI`;
+                ctx.font = `${Math.max(11, Math.min(14, size/3))}px 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif`;
                 ctx.textAlign = 'center';
 
                 const labelY = above ? y - size/2 - 8 : y + size/2 + 16;
@@ -1103,7 +1174,7 @@
 
                 // Draw date below label
                 ctx.fillStyle = '#888';
-                ctx.font = '10px Segoe UI';
+                ctx.font = "10px 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif";
                 const dateY = above ? labelY - 14 : labelY + 12;
                 ctx.fillText(formatDateShort(event.date), x, dateY);
             });
@@ -1147,20 +1218,51 @@
 
         function handleWheel(e) {
             e.preventDefault();
-
             const rect = canvas.getBoundingClientRect();
-            const mouseX = e.clientX - rect.left;
+            zoomAt(e.clientX - rect.left, e.deltaY > 0 ? 0.9 : 1.1);
+        }
 
-            const zoomFactor = e.deltaY > 0 ? 0.9 : 1.1;
-            const newZoom = Math.max(0.1, Math.min(10000, timelineState.zoom * zoomFactor));
-
-            // Zoom towards mouse position (x = padding + p * width * zoom + offsetX, padding 100)
-            const padding = 100;
-            const zoomPoint = (mouseX - padding - timelineState.offsetX) / timelineState.zoom;
-            timelineState.offsetX = mouseX - padding - zoomPoint * newZoom;
-
+        // Zoom, keeping the point at x (from the canvas's left edge) where it is
+        function zoomAt(x, factor) {
+            const newZoom = Math.max(0.1, Math.min(10000, timelineState.zoom * factor));
+            // x = padding + p * width * zoom + offsetX
+            const padding = edgePadding();
+            const zoomPoint = (x - padding - timelineState.offsetX) / timelineState.zoom;
+            timelineState.offsetX = x - padding - zoomPoint * newZoom;
             timelineState.zoom = newZoom;
             renderTimeline();
+        }
+
+        // Touch: one finger drags, two fingers zoom
+        const touches = new Map();
+
+        function handleTouchDown(e) {
+            if (e.pointerType === 'mouse') return;
+            touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+            try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+        }
+
+        function handleTouchMove(e) {
+            const old = touches.get(e.pointerId);
+            if (!old) return;
+            const now = { x: e.clientX, y: e.clientY };
+            touches.set(e.pointerId, now);
+            const rect = canvas.getBoundingClientRect();
+            const pts = [...touches.values()];
+            // Each finger moves the view by its share, so a pinch also follows the hand
+            timelineState.offsetX += (now.x - old.x) / pts.length;
+            timelineState.offsetY += (now.y - old.y) / pts.length;
+            if (pts.length === 2) {
+                const other = pts.find(p => p !== now);
+                const before = Math.hypot(old.x - other.x, old.y - other.y);
+                const after = Math.hypot(now.x - other.x, now.y - other.y);
+                if (before > 10 && after > 10) { zoomAt((now.x + other.x) / 2 - rect.left, after / before); return; }
+            }
+            renderTimeline();
+        }
+
+        function handleTouchUp(e) {
+            touches.delete(e.pointerId);
         }
 
         function handleMouseDown(e) {
@@ -1192,8 +1294,6 @@
         }
 
         function handleMouseLeave() {
-            timelineState.isDragging = false;
-            canvas.classList.remove('dragging');
             // Leaving the window from an edge sends no further mousemove: stop edge scroll here
             if (edgeScrollInterval) {
                 clearInterval(edgeScrollInterval);
@@ -1202,6 +1302,7 @@
         }
 
         function handleEdgeScroll(e) {
+            if (timelineState.isDragging) return;
             const container = document.getElementById('timeline-container');
             const rect = container.getBoundingClientRect();
             const edgeThreshold = 50;
@@ -1263,13 +1364,11 @@
         }
 
         function zoomIn() {
-            timelineState.zoom = Math.min(10000, timelineState.zoom * 1.2);
-            renderTimeline();
+            zoomAt(view.w / 2, 1.2);
         }
 
         function zoomOut() {
-            timelineState.zoom = Math.max(0.1, timelineState.zoom / 1.2);
-            renderTimeline();
+            zoomAt(view.w / 2, 1 / 1.2);
         }
 
         function resetView() {
@@ -1291,7 +1390,8 @@
             const name = document.getElementById('event-name').value.trim();
             const description = document.getElementById('event-description').value.trim();
             const date = document.getElementById('event-date').value;
-            const significance = parseInt(document.getElementById('event-significance').value) || 10;
+            const sigText = document.getElementById('event-significance').value;
+            const significance = sigText === '' ? 10 : Math.round(Number(sigText));
 
             if (!name) {
                 showNotification('Please enter an event name', 'error');
@@ -1388,6 +1488,7 @@
         }
 
         function removeEvent(eventId, eventName) {
+            if (editingEventId === eventId) cancelEdit();
             currentList.events = currentList.events.filter(e => e.id !== eventId);
 
             // Sync currentList back to allLists
@@ -1481,8 +1582,8 @@
                         <div class="event-header">
                             <span class="event-name">${escapeHtml(event.name)}</span>
                             <div class="event-actions">
-                                <button class="edit-btn" onclick="editEvent('${event.id}')" title="Edit">✎</button>
-                                <button class="delete-btn" onclick="deleteEvent('${event.id}')" title="Delete">✕</button>
+                                <button class="edit-btn" onclick="editEvent('${event.id}')" title="Edit" aria-label="Edit event">✎</button>
+                                <button class="delete-btn" onclick="deleteEvent('${event.id}')" title="Delete" aria-label="Delete event">✕</button>
                             </div>
                         </div>
                         <div class="event-meta">
@@ -1513,6 +1614,7 @@
                 createdAt: Date.now()
             };
 
+            if (editingEventId) cancelEdit();
             allLists[listId] = newList;
             currentListId = listId;
             currentList = newList;
@@ -1521,6 +1623,7 @@
 
             saveAllData();
             renderAll();
+            resetView();
             showNotification(`Timeline "${name}" created!`, 'success');
             switchTab('events');
         }
@@ -1528,6 +1631,7 @@
         function loadList(listId) {
             if (!allLists[listId]) return;
 
+            if (editingEventId && listId !== currentListId) cancelEdit();
             currentListId = listId;
             currentList = allLists[listId];
 
@@ -1555,6 +1659,8 @@
             if (currentListId === listId) {
                 currentListId = null;
                 currentList = { name: '', events: [] };
+                if (editingEventId) cancelEdit();
+                resetView();
             }
 
             saveAllData();
@@ -1570,6 +1676,7 @@
             document.getElementById('modal-title').textContent = 'Edit Timeline Name';
             document.getElementById('edit-name').value = list.name;
             document.getElementById('edit-modal').classList.add('show');
+            document.getElementById('edit-name').select();
         }
 
         // In-page replacement for confirm(): resolves true on OK/Enter, false on Cancel/Escape/backdrop.
@@ -1657,13 +1764,12 @@
             // Toggle body class for timeline tab (needs fixed height and no scroll)
             if (tabName === 'timeline') {
                 document.body.classList.add('timeline-active');
-                setTimeout(() => {
-                    resizeCanvas();
-                    renderTimeline();
-                }, 100);
+                resizeCanvas();
+                setTimeout(resizeCanvas, 100);
             } else {
                 document.body.classList.remove('timeline-active');
             }
+            window.scrollTo(0, 0);
         }
 
         function escapeHtml(text) {
@@ -1687,7 +1793,8 @@
             notification.textContent = message;
             notification.className = `notification ${type} show`;
 
-            setTimeout(() => {
+            clearTimeout(showNotification.timer);
+            showNotification.timer = setTimeout(() => {
                 notification.classList.remove('show');
             }, 3000);
         }
@@ -1699,11 +1806,16 @@
                 allLists,
                 currentListId
             };
-            localStorage.setItem('timelineAppData', JSON.stringify(data));
+            try {
+                localStorage.setItem('timelineAppData', JSON.stringify(data));
+            } catch (e) {
+                setTimeout(() => showNotification('Could not save in this browser', 'error'));
+            }
         }
 
         function loadAllData() {
-            const saved = localStorage.getItem('timelineAppData');
+            let saved = null;
+            try { saved = localStorage.getItem('timelineAppData'); } catch (e) {}
             if (saved) {
                 try {
                     const data = JSON.parse(saved);
@@ -1712,8 +1824,12 @@
                     if (currentListId && allLists[currentListId]) {
                         currentList = allLists[currentListId];
                         if (!currentList.events) currentList.events = [];
+                    } else {
+                        currentListId = null;
                     }
                 } catch (e) {
+                    // Keep the unreadable copy: the next save replaces timelineAppData
+                    try { localStorage.setItem('timelineAppData_unreadable', saved); } catch (e2) {}
                     console.error('Failed to load saved data');
                 }
             }
